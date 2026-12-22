@@ -1,6 +1,6 @@
-streamlit==1.31.1
+streamlit>=1.40
 pandas
-pyarrow<16
+pyarrow
 pydeck
 branca
 pillow

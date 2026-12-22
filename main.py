@@ -163,7 +163,6 @@ def get_df_shape_2(poly_scale_2: str) -> pd.DataFrame:
     return df
 
 
-@st.cache_resource(ttl="2d")
 def get_layer_shape_2(df: pd.DataFrame, line_color: List) -> pdk.Layer:
     return pdk.Layer("PolygonLayer", 
                      df, 
