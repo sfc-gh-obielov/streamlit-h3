@@ -2,8 +2,7 @@ import streamlit as st
 import pandas as pd
 import pydeck as pdk
 import branca.colormap as cm
-from snowflake.snowpark import Session
-from snowflake.snowpark.functions import col
+from pathlib import Path
 from typing import List
 import json
 from PIL import Image
@@ -11,21 +10,13 @@ image = Image.open('./favicon.png')
 st.set_page_config(page_title="H3: Simplifying the World's Map", page_icon=image)
 st.header("H3: Simplifying the World's Map", divider="rainbow")
 
-def get_session():
-    cfg = dict(st.secrets["geodemo"])
-    pem = cfg.pop("private_key_pem", None)
-    if pem:
-        from cryptography.hazmat.primitives import serialization
-        cfg["private_key"] = serialization.load_pem_private_key(
-            pem.encode(), password=None
-        ).private_bytes(
-            encoding=serialization.Encoding.DER,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
-    return Session.builder.configs(cfg).create()
+DATA = Path(__file__).parent / "data"
 
-session = get_session()
+
+@st.cache_data
+def load(name: str) -> pd.DataFrame:
+    return pd.read_parquet(DATA / f"{name}.parquet")
+
 # st.set_page_config(page_title="H3 in Streamlit", layout="wide")
 
 st.subheader("What is H3")
@@ -58,11 +49,10 @@ st.markdown("The lowest resolution is 0, at which the world is divided into 122 
             " You can check different resolutions and play with hierarchy levels using the widget below. Hover on hexagons to see their IDs.")
 
 # ------ Visualisation 1 ---------
-@st.cache_resource(ttl="2d")
+@st.cache_data
 def get_h3point_df(resolution: float, row_count: int) -> pd.DataFrame:
-    return session.sql(
-        f"select distinct h3_point_to_cell_string(ST_POINT(UNIFORM( -180 , 180 , random()), UNIFORM( -90 , 90 , random())), {resolution}) as h3 from table(generator(rowCount => {row_count}))"
-    ).to_pandas()
+    df = load("random_cells")
+    return df[(df["RES"] == resolution) & (df["ROWS"] == row_count)][["H3"]].reset_index(drop=True)
 
 
 @st.cache_resource(ttl="2d")
@@ -165,12 +155,11 @@ with col2:
 with col3:
     h3_res_2 = st.slider( "H3 resolution ", min_value=min_v_2, max_value=max_v_2, value=v_2)
 
-@st.cache_resource(ttl="2d")
+@st.cache_data
 def get_df_shape_2(poly_scale_2: str) -> pd.DataFrame:
-    df = session.sql(
-        f"select geog from snowpublic.streamlit.h3_polygon_spherical where scale_of_polygon = '{poly_scale_2}'"
-    ).to_pandas()
-    df["coordinates"] = df["GEOG"].apply(lambda row: json.loads(row)["coordinates"][0])
+    df = load("polygon_shapes")
+    df = df[df["SCALE_OF_POLYGON"] == poly_scale_2].copy()
+    df["coordinates"] = df["COORDINATES"].apply(json.loads)
     return df
 
 
@@ -187,16 +176,11 @@ def get_layer_shape_2(df: pd.DataFrame, line_color: List) -> pdk.Layer:
                      get_line_color=line_color,
                      line_width_min_pixels=1)
 
-@st.cache_resource(ttl="2d")
+@st.cache_data
 def get_df_coverage_2(h3_res_2: float, poly_scale_2: str) -> pd.DataFrame:
-    if poly_scale_2 == 'Global':
-        return session.sql(
-            f"select value::string as h3 from snowpublic.streamlit.h3_polygon_planar, TABLE(FLATTEN(h3_coverage_strings(to_geography('POLYGON((-118.389015198 34.092757508,-73.933868408 40.864977873,-78.47448349 33.898489435,-118.389015198 34.092757508))'), {h3_res_2})))"
-        ).to_pandas()
-    if poly_scale_2 == 'Local':
-        return session.sql(
-            f"select value::string as h3 from snowpublic.streamlit.h3_polygon_planar, TABLE(FLATTEN(h3_coverage_strings(to_geography('POLYGON((-73.819815516 40.783403069,-74.161494076 40.717999437,-73.835597634 40.727238441,-73.819815516 40.783403069))'), {h3_res_2}))) where scale_of_polygon = '{poly_scale_2}'"
-        ).to_pandas()
+    df = load("polygon_cells")
+    df = df[(df["FN"] == "COVERAGE") & (df["SCALE"] == poly_scale_2) & (df["RES"] == h3_res_2)]
+    return df[["H3"]].reset_index(drop=True)
 
 @st.cache_resource(ttl="2d")
 def get_layer_coverage_2(df_coverage_2: pd.DataFrame, line_color: List) -> pdk.Layer:
@@ -209,16 +193,11 @@ def get_layer_coverage_2(df_coverage_2: pd.DataFrame, line_color: List) -> pdk.L
                      get_line_color=line_color, 
                      line_width_min_pixels=1)
 
-@st.cache_resource(ttl="2d")
+@st.cache_data
 def get_df_polyfill_2(h3_res_2: float, poly_scale_2: str) -> pd.DataFrame:
-    if poly_scale_2 == 'Global':
-        return session.sql(
-            f"select value::string as h3 from snowpublic.streamlit.h3_polygon_planar, TABLE(FLATTEN(h3_polygon_to_cells_strings(to_geography('POLYGON((-118.389015198 34.092757508,-73.933868408 40.864977873,-78.47448349 33.898489435,-118.389015198 34.092757508))'), {h3_res_2})))"
-        ).to_pandas()
-    if poly_scale_2 == 'Local':
-        return session.sql(
-            f"select value::string as h3 from snowpublic.streamlit.h3_polygon_planar, TABLE(FLATTEN(h3_polygon_to_cells_strings(to_geography('POLYGON((-73.819815516 40.783403069,-74.161494076 40.717999437,-73.835597634 40.727238441,-73.819815516 40.783403069))'), {h3_res_2}))) where scale_of_polygon = '{poly_scale_2}'"
-        ).to_pandas()
+    df = load("polygon_cells")
+    df = df[(df["FN"] == "POLYFILL") & (df["SCALE"] == poly_scale_2) & (df["RES"] == h3_res_2)]
+    return df[["H3"]].reset_index(drop=True)
 
 @st.cache_resource(ttl="2d")
 def get_layer_polyfill_2(df_polyfill_2: pd.DataFrame, line_color: List) -> pdk.Layer:
@@ -297,12 +276,11 @@ st.markdown("These two industries are likely the most active in using the H3 gri
             " Is it Times Square?")
 
 # ------ Visualisation 3 ---------
-@st.cache_resource(ttl="2d")
+@st.cache_data
 def get_df_3(h3_resolut_3: int) -> pd.DataFrame:
-    return session.sql(f'select h3_point_to_cell_string(pickup_location, {h3_resolut_3}) as h3, count(*) as count\n'\
-                       'from snowpublic.streamlit.h3_ny_taxi_rides\n'\
-                       'where 2 = 2\n'\
-                       'group by 1\n').to_pandas()
+    df = load("taxi")
+    return df[df["RES"] == h3_resolut_3][["H3", "COUNT"]].reset_index(drop=True)
+
 @st.cache_resource(ttl="2d")
 def get_quantiles_3(df_column: pd.Series, quantiles: List) -> pd.Series:
     return df_column.quantile(quantiles)
@@ -380,12 +358,10 @@ st.write(
 
 
 # ------ Visualisation 4 ---------
-@st.cache_resource(ttl="2d")
+@st.cache_data
 def get_df_4(resolution: int) -> pd.DataFrame:
-    return session.sql(f'select h3_latlng_to_cell_string(lat, lon, {resolution}) as h3, count(*) as count\n'\
-                       'from OPENCELLID.PUBLIC.RAW_CELL_TOWERS\n'\
-                        'where mcc between 310 and 316\n'\
-                            'group by 1').to_pandas()
+    df = load("cell_towers")
+    return df[df["RES"] == resolution][["H3", "COUNT"]].reset_index(drop=True)
 
 @st.cache_resource(ttl="2d")
 def get_quantiles_4(df_column: pd.Series, quantiles: List) -> pd.Series:

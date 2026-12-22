@@ -1,5 +1,6 @@
-./streamlit-1.31.1-py2.py3-none-any.whl
-snowflake-snowpark-python[pandas]
+streamlit==1.31.1
 pandas
-branca
+pyarrow<16
 pydeck
+branca
+pillow
