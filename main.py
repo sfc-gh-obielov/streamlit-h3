@@ -11,7 +11,21 @@ image = Image.open('./favicon.png')
 st.set_page_config(page_title="H3: Simplifying the World's Map", page_icon=image)
 st.header("H3: Simplifying the World's Map", divider="rainbow")
 
-session = Session.builder.configs(st.secrets["geodemo"]).create()
+def get_session():
+    cfg = dict(st.secrets["geodemo"])
+    pem = cfg.pop("private_key_pem", None)
+    if pem:
+        from cryptography.hazmat.primitives import serialization
+        cfg["private_key"] = serialization.load_pem_private_key(
+            pem.encode(), password=None
+        ).private_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    return Session.builder.configs(cfg).create()
+
+session = get_session()
 # st.set_page_config(page_title="H3 in Streamlit", layout="wide")
 
 st.subheader("What is H3")
